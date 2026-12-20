@@ -4,6 +4,7 @@ import { internalAction, internalMutation } from "./_generated/server";
 import { ROASTERIES } from "../src/roasteries.ts";
 import { fetchBeans } from "../src/shop.ts";
 import { fetchRates } from "../src/fx.ts";
+import { planBeanSync } from "../src/beanSync.ts";
 
 const KEEP_RUNS_FOR = 2 * 24 * 3_600_000;
 
@@ -28,15 +29,10 @@ export const replaceRoasteryBeans = internalMutation({
       .query("beans")
       .withIndex("by_roastery", (q) => q.eq("roasteryId", roasteryId))
       .collect();
-    const previous = new Map(existing.map((b) => [b.url, b]));
-    for (const old of existing) await ctx.db.delete(old._id);
-    const now = Date.now();
-    const newSinceLastSync = existing.length > 0 ? new Date(now).toISOString() : "";
-    for (const bean of beans) {
-      const seen = previous.get(bean.url);
-      const publishedAt = bean.publishedAt || (seen ? seen.publishedAt : newSinceLastSync);
-      await ctx.db.insert("beans", { ...bean, publishedAt, firstSeenAt: seen?.firstSeenAt ?? now });
-    }
+    const plan = planBeanSync(existing, beans, Date.now());
+    for (const id of plan.deletes) await ctx.db.delete(id);
+    for (const { id, doc } of plan.patches) await ctx.db.replace(id, doc);
+    for (const doc of plan.inserts) await ctx.db.insert("beans", doc);
     return null;
   },
 });
